@@ -4,7 +4,8 @@
   python3 scripts/validate.py [каталог_с_прежними_базами]
 
 Проверяет: базы читаются; все теги из HAPP/*.JSON есть в базах; размер в пределах лимита памяти туннеля;
-число записей в теге не упало больше чем на 30% по сравнению с прежней базой (если каталог указан)."""
+число записей в теге не упало больше чем на 30% по сравнению с прежней базой (если каталог указан);
+JSON профили валидны и содержат обязательные поля."""
 import glob
 import json
 import os
@@ -12,6 +13,14 @@ import sys
 
 MAX_BYTES = {"geoip.dat": 500_000, "geosite.dat": 200_000}
 MAX_DROP = 0.30
+
+REQUIRED_PROFILE_FIELDS = (
+    "Name", "RouteOrder", "Geoipurl", "Geositeurl",
+    "DirectSites", "ProxySites", "BlockSites",
+    "DomainStrategy", "FakeDNS",
+)
+
+NUMERIC_PROFILE_FIELDS = ("LastUpdated",)
 
 
 def _varint(b, i):
@@ -60,6 +69,34 @@ def load(path):
     return out
 
 
+def validate_profile(path):
+    """Проверяет JSON профиль на наличие обязательных полей и корректность типов."""
+    errors = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception as e:
+        return [f"{os.path.basename(path)}: невалидный JSON ({e})"]
+
+    for field in REQUIRED_PROFILE_FIELDS:
+        if field not in d:
+            errors.append(f"{os.path.basename(path)}: отсутствует поле '{field}'")
+
+    for field in NUMERIC_PROFILE_FIELDS:
+        if field in d and not isinstance(d[field], (int, float)):
+            errors.append(
+                f"{os.path.basename(path)}: поле '{field}' должно быть числом, "
+                f"а не {type(d[field]).__name__}"
+            )
+
+    # Проверяем URL-поля
+    for field in ("Geoipurl", "Geositeurl"):
+        if field in d and not str(d[field]).startswith("http"):
+            errors.append(f"{os.path.basename(path)}: '{field}' не является URL")
+
+    return errors
+
+
 def main(prev_dir=None):
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
     errors, bases = [], {}
@@ -83,6 +120,7 @@ def main(prev_dir=None):
                 if n and new < n * (1 - MAX_DROP):
                     errors.append(f"{name}: тег {tag} уменьшился {n} → {new}")
     for prof in sorted(glob.glob(os.path.join(root, "HAPP", "*.JSON"))):
+        errors.extend(validate_profile(prof))
         d = json.load(open(prof, encoding="utf-8"))
         for key, base in (("DirectSites", "geosite.dat"), ("ProxySites", "geosite.dat"), ("BlockSites", "geosite.dat"),
                           ("DirectIp", "geoip.dat"), ("ProxyIp", "geoip.dat"), ("BlockIp", "geoip.dat")):
