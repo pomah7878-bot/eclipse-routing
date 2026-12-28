@@ -16,6 +16,12 @@ jobs:
         run: |
           mkdir -p /tmp/prev && cp geo/*.dat /tmp/prev/
           git clone --depth 1 --branch release https://github.com/mvrvntn/routing /tmp/up
+          # проверяем целостность по sha256 из release (файлы содержат только хеш)
+          for f in geoip.dat geosite.dat; do
+            expected=$(tr -d '\r\n' < "/tmp/up/$f.sha256")
+            actual=$(sha256sum "/tmp/up/$f" | awk '{print $1}')
+            [ -n "$expected" ] && [ "$expected" = "$actual" ] || { echo "$f: sha256 не совпадает"; exit 1; }
+          done
           for f in geoip.dat geosite.dat; do
             s=$(stat -c %s /tmp/up/$f)
             [ "$s" -gt 20000 ] || { echo "$f подозрительно мал ($s)"; exit 1; }
